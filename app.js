@@ -18,8 +18,8 @@ const C = {
 const SERIES = [C.blue, C.cyan, C.green, C.purple, C.orange, C.yellow, C.pink, C.red];
 const FONT = '"Noto Sans JP","Hiragino Sans","Yu Gothic","Yu Gothic UI",Meiryo,sans-serif';
 const ACC_SMOOTH_SEC = 5;
-const DEFAULT_START_SEC = 10 * 3600 + 40 * 60;
-const DEFAULT_END_SEC = 11 * 3600 + 50 * 60;
+const DEFAULT_START_SEC = 13 * 3600 + 30 * 60;
+const DEFAULT_END_SEC = 14 * 3600 + 45 * 60;
 
 const state = {
   measurements: [],
@@ -300,10 +300,11 @@ function boundsForAllData() {
 function ensureTimeRange() {
   const b = boundsForAllData();
   if (!b) return;
-  const start = Math.floor(b.min / 300) * 300;
-  const end = Math.ceil(b.max / 300) * 300;
-  const defaultStart = Math.max(start, Math.min(DEFAULT_START_SEC, Math.max(start, end - 300)));
-  const defaultEnd = Math.min(end, Math.max(DEFAULT_END_SEC, defaultStart + 300));
+  // Always retain the requested initial interval, even for shorter recordings.
+  const start = Math.min(DEFAULT_START_SEC, Math.floor(b.min / 300) * 300);
+  const end = Math.max(DEFAULT_END_SEC, Math.ceil(b.max / 300) * 300);
+  const defaultStart = DEFAULT_START_SEC;
+  const defaultEnd = DEFAULT_END_SEC;
   if (state.timeStart === null || state.timeStart < start || state.timeStart >= end) state.timeStart = defaultStart;
   if (state.timeEnd === null || state.timeEnd > end || state.timeEnd <= state.timeStart) state.timeEnd = Math.max(state.timeStart + 300, defaultEnd);
   if (state.timeEnd > end) state.timeEnd = end;
@@ -312,8 +313,8 @@ function ensureTimeRange() {
 function timeOptions() {
   const b = boundsForAllData();
   if (!b) return [];
-  const start = Math.floor(b.min / 300) * 300;
-  const end = Math.ceil(b.max / 300) * 300;
+  const start = Math.min(DEFAULT_START_SEC, Math.floor(b.min / 300) * 300);
+  const end = Math.max(DEFAULT_END_SEC, Math.ceil(b.max / 300) * 300);
   const out = [];
   for (let s = start; s <= end; s += 300) out.push(s);
   return out;
@@ -419,13 +420,13 @@ const HR_ZONE_DEFS = [
   { key: "z5", level: "5", name: "90-100%", min: 0.90, max: Infinity, bpmMin: 180, bpmMax: 200, color: "#ec4899", bandColor: "rgba(236,72,153,.28)" }
 ];
 const ACC_INTENSITY_BANDS = [
-  { key: "b1", label: "1.00-1.05g", min: 1.00, max: 1.05, color: "rgba(96,165,250,.90)" },
-  { key: "b2", label: "1.05-1.10g", min: 1.05, max: 1.10, color: "rgba(34,211,238,.92)" },
-  { key: "b3", label: "1.10-1.20g", min: 1.10, max: 1.20, color: "rgba(45,212,191,.92)" },
-  { key: "b4", label: "1.20-1.40g", min: 1.20, max: 1.40, color: "rgba(167,139,250,.92)" },
-  { key: "b5", label: "1.40-1.60g", min: 1.40, max: 1.60, color: "rgba(250,204,21,.95)" },
-  { key: "b6", label: "1.60-2.00g", min: 1.60, max: 2.00, color: "rgba(251,146,60,.95)" },
-  { key: "b7", label: "≥2.00g", min: 2.00, max: Infinity, color: "rgba(248,113,113,.96)" }
+  { key: "b1", label: "1.00-1.05G", min: 1.00, max: 1.05, color: "rgba(96,165,250,.90)" },
+  { key: "b2", label: "1.05-1.10G", min: 1.05, max: 1.10, color: "rgba(34,211,238,.92)" },
+  { key: "b3", label: "1.10-1.20G", min: 1.10, max: 1.20, color: "rgba(45,212,191,.92)" },
+  { key: "b4", label: "1.20-1.40G", min: 1.20, max: 1.40, color: "rgba(167,139,250,.92)" },
+  { key: "b5", label: "1.40-1.60G", min: 1.40, max: 1.60, color: "rgba(250,204,21,.95)" },
+  { key: "b6", label: "1.60-2.00G", min: 1.60, max: 2.00, color: "rgba(251,146,60,.95)" },
+  { key: "b7", label: "≥2.00G", min: 2.00, max: Infinity, color: "rgba(248,113,113,.96)" }
 ];
 
 function formatDuration(totalSeconds) {
@@ -745,7 +746,7 @@ function renderKpis() {
     <article class="kpi acc-kpi">
       <p class="klabel">加速度ノルム</p>
       <p class="metric-label">平均加速度ノルム</p>
-      <p class="metric-value">${formatNumber(avgAcc, 3)}<span class="unit">g</span></p>
+      <p class="metric-value">${formatNumber(avgAcc, 3)}<span class="unit">G</span></p>
       <p class="sub">選択IDの表示範囲内平均値です。</p>
     </article>`;
 }
@@ -763,6 +764,7 @@ function title(ctx, text, subtitle, x = 24, y = 28) {
   }
 }
 function noData(canvas, text, message) {
+  clearTimeSeriesHover(canvas);
   const { ctx } = canvasContext(canvas);
   title(ctx, text, message);
 }
@@ -936,7 +938,143 @@ function drawAccAxis(ctx, plot, min, max, label) {
   ctx.restore();
 }
 
+// Time-series cursor overlay. Only report plotted samples at the selected second;
+// no interpolation or extrapolation across missing data.
+const timeSeriesHover = new WeakMap();
+
+function sampleAtSecond(samples, second) {
+  let lo = 0, hi = samples.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (samples[mid].x < second) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo < samples.length && samples[lo].x === second ? samples[lo] : null;
+}
+
+function hoverValueText(group, second) {
+  const parts = [];
+  for (const line of group.hr || []) {
+    const p = sampleAtSecond(line.samples, second);
+    const value = p && Number.isFinite(p.value) ? formatNumber(p.value, 1) + " bpm" : "—";
+    parts.push((line.label || "心拍数") + " " + value);
+  }
+  for (const line of group.acc || []) {
+    const p = sampleAtSecond(line.samples, second);
+    const value = p && Number.isFinite(p.value) ? formatNumber(p.value, 3) + " G" : "—";
+    parts.push((line.label || "加速度（5秒平滑化）") + " " + value);
+  }
+  for (const band of group.hrBands || []) {
+    const p = sampleAtSecond(band.samples, second);
+    const value = p && Number.isFinite(p.q1) && Number.isFinite(p.q3)
+      ? formatNumber(p.q1, 1) + "–" + formatNumber(p.q3, 1) + " bpm" : "—";
+    parts.push("四分位範囲 " + value);
+  }
+  return parts;
+}
+
+function hideTimeSeriesHover(canvas) {
+  const hover = timeSeriesHover.get(canvas);
+  if (!hover) return;
+  hover.line.hidden = true;
+  hover.tooltip.hidden = true;
+}
+
+function clearTimeSeriesHover(canvas) {
+  const hover = timeSeriesHover.get(canvas);
+  if (!hover) return;
+  hover.data = null;
+  hideTimeSeriesHover(canvas);
+}
+
+function showTimeSeriesHover(canvas, event) {
+  const hover = timeSeriesHover.get(canvas);
+  const data = hover && hover.data;
+  if (!data) return;
+  const rect = canvas.getBoundingClientRect();
+  if (!rect.width || !rect.height) {
+    hideTimeSeriesHover(canvas);
+    return;
+  }
+  const px = (event.clientX - rect.left) * data.width / rect.width;
+  const py = (event.clientY - rect.top) * data.height / rect.height;
+  const outer = data.outer;
+  const overPlot = [data.hrPlot, data.accPlot].some(p => p && py >= p.t && py <= p.b);
+  if (px < outer.l || px > outer.r || !overPlot) {
+    hideTimeSeriesHover(canvas);
+    return;
+  }
+  const second = Math.round(data.start + (px - outer.l) / (outer.r - outer.l) * (data.end - data.start));
+  const cursorX = outer.l + (second - data.start) / (data.end - data.start) * (outer.r - outer.l);
+  const scaleX = rect.width / data.width, scaleY = rect.height / data.height;
+  const parent = canvas.parentElement;
+  const pr = parent.getBoundingClientRect();
+  const left = rect.left - pr.left - parent.clientLeft;
+  const top = rect.top - pr.top - parent.clientTop;
+  hover.line.style.left = (left + cursorX * scaleX) + "px";
+  hover.line.style.top = (top + outer.t * scaleY) + "px";
+  hover.line.style.height = ((outer.b - outer.t) * scaleY) + "px";
+  hover.line.hidden = false;
+
+  const heading = document.createElement("div");
+  heading.className = "timeseries-tooltip-time";
+  heading.textContent = timeLabel(second) + ":" + String(second % 60).padStart(2, "0");
+  const rows = [heading];
+  for (const group of data.series) {
+    const parts = hoverValueText(group, second);
+    if (!parts.length) continue;
+    const row = document.createElement("div");
+    row.className = "timeseries-tooltip-row";
+    if (group.label) {
+      const label = document.createElement("strong");
+      label.textContent = group.label;
+      if (group.color) label.style.color = group.color;
+      row.appendChild(label);
+    }
+    const values = document.createElement("span");
+    values.textContent = parts.join(" / ");
+    row.appendChild(values);
+    rows.push(row);
+  }
+  hover.tooltip.replaceChildren(...rows);
+  hover.tooltip.hidden = false;
+  const tw = hover.tooltip.offsetWidth, th = hover.tooltip.offsetHeight;
+  const cx = left + cursorX * scaleX;
+  let tx = cx + 12;
+  if (tx + tw > parent.clientWidth - 4) tx = cx - tw - 12;
+  tx = Math.max(4, Math.min(tx, parent.clientWidth - tw - 4));
+  const ty = Math.max(4, Math.min(top + py * scaleY + 12, parent.clientHeight - th - 4));
+  hover.tooltip.style.left = tx + "px";
+  hover.tooltip.style.top = ty + "px";
+}
+
+function setTimeSeriesHover(canvas, data) {
+  let hover = timeSeriesHover.get(canvas);
+  if (!hover) {
+    const parent = canvas.parentElement;
+    const line = document.createElement("div");
+    line.className = "timeseries-cursor";
+    line.hidden = true;
+    line.setAttribute("aria-hidden", "true");
+    const tooltip = document.createElement("div");
+    tooltip.className = "timeseries-tooltip";
+    tooltip.hidden = true;
+    tooltip.setAttribute("role", "tooltip");
+    parent.classList.add("timeseries-hover-host");
+    parent.append(line, tooltip);
+    hover = { line, tooltip, data: null };
+    timeSeriesHover.set(canvas, hover);
+    canvas.addEventListener("pointermove", e => showTimeSeriesHover(canvas, e));
+    canvas.addEventListener("pointerdown", e => showTimeSeriesHover(canvas, e));
+    canvas.addEventListener("pointerleave", () => hideTimeSeriesHover(canvas));
+    canvas.addEventListener("pointercancel", () => hideTimeSeriesHover(canvas));
+  }
+  hideTimeSeriesHover(canvas);
+  hover.data = data;
+}
+
 function combinedChart(canvas, config) {
+  clearTimeSeriesHover(canvas);
   const series = config.series || [];
   const hasHr = series.some(s => (s.hr || []).some(x => x.samples.length) || (s.hrBands || []).some(x => x.samples.length));
   const hasAcc = series.some(s => (s.acc || []).some(x => x.samples.length) || (s.accBands || []).some(x => x.samples.length));
@@ -945,6 +1083,8 @@ function combinedChart(canvas, config) {
     return;
   }
   const { ctx, width, height } = canvasContext(canvas);
+  // Hidden tab canvases have no usable layout; the tab-switch redraw restores them.
+  if (width <= 155 || height <= 180) return;
   title(ctx, config.title, config.subtitle);
   const outer = { l: 72, r: width - 82, t: 78, b: height - 56 };
   const gap = hasHr && hasAcc ? 32 : 0;
@@ -979,7 +1119,7 @@ function combinedChart(canvas, config) {
     drawHeartZoneBands(ctx, hrPlot, hrMax);
   }
   if (hasAcc) {
-    drawAxis(ctx, accPlot, "left", accMin, accMax, "Acceleration norm g");
+    drawAxis(ctx, accPlot, "left", accMin, accMax, "Acceleration norm (G)");
   }
   drawTimeAxis(ctx, hasAcc ? accPlot : hrPlot);
 
@@ -1007,6 +1147,7 @@ function combinedChart(canvas, config) {
   if (hasHr && hrPlot) ctx.fillText("心拍数", hrPlot.l + 8, hrPlot.t + 14);
   if (hasAcc && accPlot) ctx.fillText("加速度ノルム", accPlot.l + 8, accPlot.t + 14);
   ctx.restore();
+  setTimeSeriesHover(canvas, { width, height, outer, hrPlot, accPlot, series, start: state.timeStart, end: state.timeEnd });
 }
 
 function gaussianKernel(u) { return Math.exp(-0.5 * u * u) / Math.sqrt(2 * Math.PI); }
@@ -1086,7 +1227,7 @@ function densityChart(canvas, config) {
   }
   ctx.fillStyle = MUTED;
   ctx.font = fnt(800, 12);
-  ctx.fillText("加速度ノルム (g)", (plot.l + plot.r) / 2, height - 14);
+  ctx.fillText("加速度ノルム (G)", (plot.l + plot.r) / 2, height - 14);
   ctx.save();
   ctx.translate(20, (plot.t + plot.b) / 2);
   ctx.rotate(-Math.PI / 2);
@@ -1177,7 +1318,7 @@ function scatter(canvas, config) {
     const r = i / 5, x = plot.l + r * (plot.r - plot.l), v = xMin + r * (xMax - xMin);
     ctx.fillText(v.toFixed(2), x, plot.b + 22);
   }
-  ctx.fillStyle = MUTED; ctx.font = fnt(800, 12); ctx.fillText("平均加速度ノルム", (plot.l + plot.r) / 2, height - 14);
+  ctx.fillStyle = MUTED; ctx.font = fnt(800, 12); ctx.fillText("平均加速度ノルム (G)", (plot.l + plot.r) / 2, height - 14);
   ctx.save(); ctx.translate(18, (plot.t + plot.b) / 2); ctx.rotate(-Math.PI / 2); ctx.fillText("平均心拍数 bpm", 0, 0); ctx.restore();
   ctx.save(); ctx.globalAlpha = 0.22;
   for (const p of pts) { ctx.fillStyle = dateColor(p.date); ctx.beginPath(); ctx.arc(sx(p.avgAcc), sy(p.avgHr), 3.8, 0, Math.PI * 2); ctx.fill(); }
@@ -1220,8 +1361,8 @@ function renderPersonalCharts() {
     title: "心拍・加速度ノルム時系列",
     subtitle: "",
     series: [{
-      hr: [{ samples: filterRange(m.hr), color: C.yellow, width: 2.8 }],
-      acc: [{ samples: filterRange(accSmooth), color: C.cyan, width: 2.4, fillAlpha: 0.20 }]
+      hr: [{ label: "心拍数", samples: filterRange(m.hr), color: C.yellow, width: 2.8 }],
+      acc: [{ label: "加速度（5秒平滑化）", samples: filterRange(accSmooth), color: C.cyan, width: 2.4, fillAlpha: 0.20 }]
     }]
   });
   const hrStats = classStats(m.date, "hr");
@@ -1231,8 +1372,8 @@ function renderPersonalCharts() {
     series: [{
       hrBands: [{ samples: hrStats, color: C.blue, alpha: 0.18 }],
       hr: [
-        { samples: hrStats.map(p => ({ x: p.x, value: p.median })), color: C.blue, width: 2.4 },
-        { samples: filterRange(m.hr), color: C.yellow, width: 2.0, alpha: 0.95 }
+        { label: "クラス中央値", samples: hrStats.map(p => ({ x: p.x, value: p.median })), color: C.blue, width: 2.4 },
+        { label: "選択個人", samples: filterRange(m.hr), color: C.yellow, width: 2.0, alpha: 0.95 }
       ]
     }]
   });
@@ -1254,9 +1395,10 @@ function renderCompareCharts() {
     series: ms.map(m => {
       const color = dateColor(m.date);
       return {
+        label: m.date,
         color,
-        hr: [{ samples: filterRange(m.hr), color, width: 2.2 }],
-        acc: [{ samples: filterRange(smoothSamples(m.acc)), color, width: 2.0, fillAlpha: 0.10 }]
+        hr: [{ label: "心拍数", samples: filterRange(m.hr), color, width: 2.2 }],
+        acc: [{ label: "加速度（5秒平滑化）", samples: filterRange(smoothSamples(m.acc)), color, width: 2.0, fillAlpha: 0.10 }]
       };
     })
   });
@@ -1273,7 +1415,7 @@ function renderCompareCharts() {
       return {
         label: m.date,
         segments: bands,
-        summary: `≥1.20g ${highPct.toFixed(1)}%`,
+        summary: `≥1.20G ${highPct.toFixed(1)}%`,
         detail: `n=${values.length.toLocaleString()}`
       };
     }),
@@ -1306,9 +1448,10 @@ function renderCompareCharts() {
       const color = dateColor(d);
       const hrStats = classStats(d, "hr");
       return {
+        label: d,
         color,
         hrBands: [{ samples: hrStats, color, alpha: 0.09 }],
-        hr: [{ samples: hrStats.map(p => ({ x: p.x, value: p.median })), color, width: 2.0 }]
+        hr: [{ label: "クラス中央値", samples: hrStats.map(p => ({ x: p.x, value: p.median })), color, width: 2.0 }]
       };
     })
   });
