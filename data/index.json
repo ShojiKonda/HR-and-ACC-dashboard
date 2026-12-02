@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-02T01:12:42.063Z",
+  "generatedAt": "2026-12-02T01:13:13.673Z",
   "format": "merged_1s",
   "description": "Date, Timestamp, SensorID, HeartRate, AccNorm",
   "includePattern": "*_merged.csv",
