@@ -83,3 +83,24 @@ select:hover,select:focus-visible{background:#253449;border-color:rgba(96,165,25
 .zone-empty{margin-top:10px}
 @media(max-width:900px){.zone-row{grid-template-columns:38px minmax(0,1fr) 82px;gap:10px}.zone-level{width:32px;height:32px}}
 @media(max-width:720px){.zone-row{grid-template-columns:34px minmax(0,1fr) 76px}.zone-time{font-size:.88rem}}
+
+/* Shared cursor and readout for all four time-series canvases. */
+.chart.timeseries-hover-host { position: relative; }
+.timeseries-hover-host canvas { cursor: crosshair; }
+.timeseries-cursor {
+  position: absolute; z-index: 2; width: 0; pointer-events: none;
+  border-left: 1px dashed rgba(255,255,255,.85);
+}
+.timeseries-tooltip {
+  position: absolute; z-index: 3; pointer-events: none;
+  max-width: calc(100% - 8px); max-height: calc(100% - 8px);
+  overflow: hidden; box-sizing: border-box; padding: 9px 12px;
+  border: 1px solid rgba(154,168,189,.55); border-radius: 8px;
+  background: rgba(15,23,42,.96); color: #e8eef7;
+  font-size: 12px; line-height: 1.45; font-variant-numeric: tabular-nums;
+  box-shadow: 0 3px 12px rgba(0,0,0,.25);
+}
+.timeseries-cursor[hidden], .timeseries-tooltip[hidden] { display: none; }
+.timeseries-tooltip-time { color: #fff; font-weight: 900; margin-bottom: 4px; }
+.timeseries-tooltip-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; padding: 2px 0; }
+.timeseries-tooltip-row strong { white-space: nowrap; }
